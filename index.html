@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <link rel="manifest" href="manifest.json">
+  <title>Magazyn QR - Skaner regałów</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    :root {
+      --bg: #0b1220; --card: #131d31; --input: #1d2b45; --border: #2c3f63;
+      --text: #eef3ff; --muted: #9cb0d1; --accent: #2563eb;
+      --ok: #22c55e; --warn: #eab308; --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100dvh; }
+    body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; }
+    .app { max-width: 460px; margin: 0 auto; display: grid; gap: 10px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
+    .header { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 16px; }
+    .section-title { font-size: 11px; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; font-weight: 700; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    select, input, button { font-size: 15px; border-radius: 10px; border: 1px solid var(--border); background: var(--input); color: var(--text); padding: 10px; }
+    select { width: 100%; }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: var(--accent); border-color: var(--accent); white-space: nowrap; }
+    button.secondary { background: #233554; }
+    .qty-box { display: flex; align-items: center; gap: 6px; }
+    .qty-box button { width: 42px; padding: 10px 0; }
+    .qty-box input { width: 58px; text-align: center; }
+    .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-left: auto; cursor: pointer; }
+    #reader { width: 100%; min-height: 220px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: #000; display: flex; align-items: center; justify-content: center; }
+    .status { border-radius: 12px; padding: 11px 12px; border: 1px solid var(--border); background: var(--card); font-size: 14px; }
+    .status.ok { border-color: var(--ok); color: #bbf7d0; }
+    .status.warn { border-color: var(--warn); color: #fef08a; }
+    .status.err { border-color: var(--err); color: #fecaca; }
+    .history-list { margin: 6px 0 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
+    .toolbar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+    .icon-btn { padding: 8px 12px; font-size: 14px; }
+    .icon-btn.active { background: #1d4ed8; border-color: #60a5fa; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card header">
+      <span>Magazyn QR - Skaner regałów</span>
+      <span>📶</span>
+    </div>
+
+    <div class="card">
+      <div class="section-title">USTAWIENIA SKANOWANIA</div>
+      <div class="grid-3">
+        <div><label for="regalSelect">Regał</label><select id="regalSelect"></select></div>
+        <div><label for="polkaSelect">Półka</label><select id="polkaSelect"></select></div>
+        <div><label for="sekcjaSelect">Sekcja</label><select id="sekcjaSelect"></select></div>
+      </div>
+
+      <div class="row" style="margin-top: 10px;">
+        <div class="qty-box">
+          <button type="button" id="btnMinus">−</button>
+          <input type="number" id="iloscInput" min="1" value="1">
+          <button type="button" id="btnPlus">+</button>
+        </div>
+        <label class="toggle"><input type="checkbox" id="resetIlosc" checked> Zeruj do 1 po skanie</label>
+      </div>
+    </div>
+
+    <div class="row">
+      <button type="button" class="primary" id="btnStartCam" style="flex:1;">📷 Uruchom aparat</button>
+      <label class="secondary" style="padding:10px 12px; border-radius:10px; border:1px solid var(--border); cursor:pointer; font-weight:600; margin:0; color:var(--text);">
+        📸 Zdjęcie QR
+        <input type="file" id="fileQrInput" accept="image/*" capture="environment" style="display:none;">
+      </label>
+    </div>
+
+    <div id="reader"><span style="color:var(--muted); font-size:14px;">Kliknij „Uruchom aparat” lub „Zdjęcie QR”.</span></div>
+    <div id="status" class="status">Ładowanie lokalizacji...</div>
+
+    <div class="card">
+      <div class="section-title">OSTATNIE SKANY</div>
+      <ul id="historyList" class="history-list"><li>Brak skanów w tej sesji.</li></ul>
+      <div class="toolbar">
+        <button type="button" class="icon-btn" id="btnTorch" title="Latarka">🔦</button>
+        <button type="button" class="icon-btn active" id="btnSound" title="Dźwięk">🔊</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXjbL9X-fjoN5TWeab3koehGjS3a6rjK5TUI--6vGVayj74CUqAcXffuKAJGgUXUmTMQ/exec';
+    const KEY_REGAL = 'mag_regal', KEY_POLKA = 'mag_polka', KEY_SEKCJA = 'mag_sekcja', KEY_SOUND = 'mag_sound';
+    let blokada = false, torchOn = false, camRunning = false;
+    let soundOn = localStorage.getItem(KEY_SOUND) !== '0';
+    const historia = [];
+
+    const regalSelect = document.getElementById('regalSelect');
+    const polkaSelect = document.getElementById('polkaSelect');
+    const sekcjaSelect = document.getElementById('sekcjaSelect');
+    const iloscInput = document.getElementById('iloscInput');
+    const resetIlosc = document.getElementById('resetIlosc');
+    const statusEl = document.getElementById('status');
+    const historyEl = document.getElementById('historyList');
+    const btnTorch = document.getElementById('btnTorch');
+    const btnSound = document.getElementById('btnSound');
+    const btnStartCam = document.getElementById('btnStartCam');
+    const fileQrInput = document.getElementById('fileQrInput');
+
+    btnSound.classList.toggle('active', soundOn);
+    btnSound.textContent = soundOn ? '🔊' : '🔇';
+
+    function bip(ok = true) {
+      if (!soundOn) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.frequency.value = ok ? 880 : 320;
+        osc.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, ok ? 120 : 260);
+      } catch (_) {}
+    }
+
+    function ustawStatus(tekst, klasa = '') {
+      statusEl.className = 'status ' + klasa;
+      statusEl.textContent = tekst;
+    }
+
+    function wypelnijSelect(select, lista, zapisany) {
+      select.innerHTML = '';
+      lista.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v; opt.textContent = v;
+        select.appendChild(opt);
+      });
+      if (zapisany && lista.includes(zapisany)) select.value = zapisany;
+    }
+
+    function dodajDoHistorii(wpis) {
+      historia.unshift(wpis);
+      if (historia.length > 3) historia.pop();
+      historyEl.innerHTML = historia.map(item => `<li>${item}</li>`).join('');
+    }
+
+    regalSelect.addEventListener('change', () => localStorage.setItem(KEY_REGAL, regalSelect.value));
+    polkaSelect.addEventListener('change', () => localStorage.setItem(KEY_POLKA, polkaSelect.value));
+    sekcjaSelect.addEventListener('change', () => localStorage.setItem(KEY_SEKCJA, sekcjaSelect.value));
+    document.getElementById('btnMinus').addEventListener('click', () => iloscInput.value = Math.max(1, (Number(iloscInput.value) || 1) - 1));
+    document.getElementById('btnPlus').addEventListener('click', () => iloscInput.value = (Number(iloscInput.value) || 1) + 1);
+
+    btnSound.addEventListener('click', () => {
+      soundOn = !soundOn;
+      localStorage.setItem(KEY_SOUND, soundOn ? '1' : '0');
+      btnSound.classList.toggle('active', soundOn);
+      btnSound.textContent = soundOn ? '🔊' : '🔇';
+    });
+
+    const html5QrCode = new Html5Qrcode("reader");
+
+    async function uruchomAparat() {
+      if (camRunning) return;
+      ustawStatus('Uruchamianie aparatu...');
+      try {
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 12, qrbox: { width: 240, height: 240 } },
+          poZeskanowaniu
+        );
+        camRunning = true;
+        btnStartCam.textContent = '✅ Aparat aktywny';
+        ustawStatus('Aparat gotowy. Wybierz regał, półkę i sekcję.', 'ok');
+      } catch (err) {
+        ustawStatus('Błąd aparatu: ' + (err.message || err) + ' — użyj „Zdjęcie QR”.', 'err');
+      }
+    }
+
+    btnStartCam.addEventListener('click', uruchomAparat);
+
+    fileQrInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      ustawStatus('Odczytywanie kodu QR ze zdjęcia...');
+      try {
+        const decoded = await html5QrCode.scanFile(file, true);
+        poZeskanowaniu(decoded);
+      } catch (_) {
+        bip(false);
+        ustawStatus('Nie udało się odczytać QR ze zdjęcia.', 'err');
+      } finally {
+        fileQrInput.value = '';
+      }
+    });
+
+    btnTorch.addEventListener('click', async () => {
+      if (!camRunning) { ustawStatus('Najpierw uruchom aparat.', 'warn'); return; }
+      try {
+        torchOn = !torchOn;
+        await html5QrCode.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+        btnTorch.classList.toggle('active', torchOn);
+      } catch (_) {
+        torchOn = false;
+        btnTorch.classList.remove('active');
+        ustawStatus('Latarka nie jest obsługiwana w tym trybie.', 'warn');
+      }
+    });
+
+    async function poZeskanowaniu(decodedText) {
+      if (blokada) return;
+      blokada = true;
+      const tekst = String(decodedText || '').trim().toUpperCase();
+      if (navigator.vibrate) navigator.vibrate(80);
+
+      const regal = regalSelect.value, polka = polkaSelect.value, sekcja = sekcjaSelect.value;
+      const ilosc = Math.max(1, Number(iloscInput.value) || 1);
+      ustawStatus(`Zapisywanie ${tekst} → ${regal}/${polka}${sekcja}...`);
+
+      try {
+        const resp = await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ regal, polka, sekcja, kod: tekst, ilosc })
+        });
+        const res = await resp.json();
+        if (!res.ok) throw new Error(res.error || 'Błąd zapisu');
+
+        bip(!res.duplikat);
+        ustawStatus((res.duplikat ? '⚠️ Duplikat: ' : '✅ ') + res.wiadomosc, res.duplikat ? 'warn' : 'ok');
+        dodajDoHistorii(`${res.godzina} • ${res.regal}/${res.polka}${res.sekcja} • ${res.kod} (x${res.ilosc}) • ${res.duplikat ? 'DUP' : 'OK'}`);
+        if (resetIlosc.checked) iloscInput.value = 1;
+        setTimeout(() => blokada = false, 1300);
+      } catch (err) {
+        bip(false);
+        ustawStatus('❌ Błąd: ' + err.message, 'err');
+        blokada = false;
+      }
+    }
+
+    async function ladujLokalizacje() {
+      const defaults = {
+        regaly: ['R1','R2','R3','R4','R5','R6','R7','R8','R9','R10','R11','R12','R13','R14'],
+        polki: ['A','B','C','D'],
+        sekcje: ['1','2','3']
+      };
+      try {
+        const resp = await fetch(`${GAS_URL}?action=lokalizacje`);
+        const dane = await resp.json();
+        wypelnijSelect(regalSelect, dane.regaly || defaults.regaly, localStorage.getItem(KEY_REGAL));
+        wypelnijSelect(polkaSelect, dane.polki || defaults.polki, localStorage.getItem(KEY_POLKA));
+        wypelnijSelect(sekcjaSelect, dane.sekcje || defaults.sekcje, localStorage.getItem(KEY_SEKCJA));
+        ustawStatus('Gotowe. Kliknij „Uruchom aparat” lub „Zdjęcie QR”.');
+      } catch (_) {
+        wypelnijSelect(regalSelect, defaults.regaly, localStorage.getItem(KEY_REGAL));
+        wypelnijSelect(polkaSelect, defaults.polki, localStorage.getItem(KEY_POLKA));
+        wypelnijSelect(sekcjaSelect, defaults.sekcje, localStorage.getItem(KEY_SEKCJA));
+        ustawStatus('Użyto domyślnych lokalizacji. Kliknij „Uruchom aparat”.', 'warn');
+      }
+    }
+
+    ladujLokalizacje();
+  </script>
+</body>
+</html>
