@@ -18,7 +18,16 @@
     body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; }
     .app { max-width: 460px; margin: 0 auto; display: grid; gap: 10px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
-    .header { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 16px; }
+    .header {
+      display: grid;
+      grid-template-columns: 32px 1fr 32px;
+      align-items: center;
+      font-weight: 800;
+      font-size: 22px;
+      letter-spacing: 0.02em;
+    }
+    .header-title { text-align: center; }
+    .header-icon { text-align: right; font-size: 16px; }
     .section-title { font-size: 11px; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; font-weight: 700; }
     .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
     .row { display: flex; gap: 8px; align-items: center; }
@@ -47,8 +56,9 @@
 <body>
   <div class="app">
     <div class="card header">
-      <span>RegałScan</span>
-      <span>📶</span>
+      <span></span>
+      <span class="header-title">RegałScan</span>
+      <span class="header-icon">📶</span>
     </div>
 
     <div class="card">
