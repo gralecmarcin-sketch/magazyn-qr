@@ -28,12 +28,13 @@
     button { cursor: pointer; font-weight: 600; }
     button.primary { background: var(--accent); border-color: var(--accent); white-space: nowrap; }
     button.secondary { background: #233554; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
     .qty-box { display: flex; align-items: center; gap: 6px; }
     .qty-box button { width: 42px; padding: 10px 0; }
     .qty-box input { width: 58px; text-align: center; }
     .toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-left: auto; cursor: pointer; }
     #reader { width: 100%; min-height: 220px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: #000; display: flex; align-items: center; justify-content: center; }
-    .status { border-radius: 12px; padding: 11px 12px; border: 1px solid var(--border); background: var(--card); font-size: 14px; }
+    .status { border-radius: 12px; padding: 11px 12px; border: 1px solid var(--border); background: var(--card); font-size: 14px; word-break: break-word; }
     .status.ok { border-color: var(--ok); color: #bbf7d0; }
     .status.warn { border-color: var(--warn); color: #fef08a; }
     .status.err { border-color: var(--err); color: #fecaca; }
@@ -92,7 +93,7 @@
   <script>
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXjbL9X-fjoN5TWeab3koehGjS3a6rjK5TUI--6vGVayj74CUqAcXffuKAJGgUXUmTMQ/exec';
     const KEY_REGAL = 'mag_regal', KEY_POLKA = 'mag_polka', KEY_SEKCJA = 'mag_sekcja', KEY_SOUND = 'mag_sound';
-    let blokada = false, torchOn = false, camRunning = false;
+    let saving = false, torchOn = false, camRunning = false;
     let soundOn = localStorage.getItem(KEY_SOUND) !== '0';
     const historia = [];
 
@@ -159,8 +160,20 @@
 
     const html5QrCode = new Html5Qrcode("reader");
 
+    async function zatrzymajAparat() {
+      torchOn = false;
+      btnTorch.classList.remove('active');
+      if (!camRunning) return;
+      try {
+        await html5QrCode.stop();
+      } catch (_) {}
+      camRunning = false;
+      btnStartCam.disabled = false;
+      btnStartCam.textContent = '📷 Uruchom aparat';
+    }
+
     async function uruchomAparat() {
-      if (camRunning) return;
+      if (camRunning || saving) return;
       ustawStatus('Uruchamianie aparatu...');
       try {
         await html5QrCode.start(
@@ -169,14 +182,23 @@
           poZeskanowaniu
         );
         camRunning = true;
-        btnStartCam.textContent = '✅ Aparat aktywny';
+        btnStartCam.textContent = '⏹ Zatrzymaj aparat';
         ustawStatus('Aparat gotowy. Wybierz regał, półkę i sekcję.', 'ok');
       } catch (err) {
+        camRunning = false;
+        btnStartCam.textContent = '📷 Uruchom aparat';
         ustawStatus('Błąd aparatu: ' + (err.message || err) + ' — użyj „Zdjęcie QR”.', 'err');
       }
     }
 
-    btnStartCam.addEventListener('click', uruchomAparat);
+    btnStartCam.addEventListener('click', () => {
+      if (camRunning) {
+        zatrzymajAparat();
+        ustawStatus('Aparat zatrzymany.');
+      } else {
+        uruchomAparat();
+      }
+    });
 
     fileQrInput.addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
@@ -184,7 +206,7 @@
       ustawStatus('Odczytywanie kodu QR ze zdjęcia...');
       try {
         const decoded = await html5QrCode.scanFile(file, true);
-        poZeskanowaniu(decoded);
+        await poZeskanowaniu(decoded);
       } catch (_) {
         bip(false);
         ustawStatus('Nie udało się odczytać QR ze zdjęcia.', 'err');
@@ -206,9 +228,23 @@
       }
     });
 
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, redirect: 'follow', signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     async function poZeskanowaniu(decodedText) {
-      if (blokada) return;
-      blokada = true;
+      if (saving) return;
+      saving = true;
+      btnStartCam.disabled = true;
+
+      await zatrzymajAparat();
+
       const tekst = String(decodedText || '').trim().toUpperCase();
       if (navigator.vibrate) navigator.vibrate(80);
 
@@ -217,23 +253,31 @@
       ustawStatus(`Zapisywanie ${tekst} → ${regal}/${polka}${sekcja}...`);
 
       try {
-        const resp = await fetch(GAS_URL, {
+        const resp = await fetchWithTimeout(GAS_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ regal, polka, sekcja, kod: tekst, ilosc })
         });
-        const res = await resp.json();
+        const text = await resp.text();
+        let res;
+        try {
+          res = JSON.parse(text);
+        } catch (_) {
+          throw new Error('Apps Script nie zwrócił JSON-a (sprawdź dostęp „Każdy” i wdrożenie /exec).');
+        }
         if (!res.ok) throw new Error(res.error || 'Błąd zapisu');
 
         bip(!res.duplikat);
-        ustawStatus((res.duplikat ? '⚠️ Duplikat: ' : '✅ ') + res.wiadomosc, res.duplikat ? 'warn' : 'ok');
+        ustawStatus((res.duplikat ? '⚠️ Duplikat: ' : '✅ ') + res.wiadomosc + ' — kliknij „Uruchom aparat”, aby zeskanować kolejny.', res.duplikat ? 'warn' : 'ok');
         dodajDoHistorii(`${res.godzina} • ${res.regal}/${res.polka}${res.sekcja} • ${res.kod} (x${res.ilosc}) • ${res.duplikat ? 'DUP' : 'OK'}`);
         if (resetIlosc.checked) iloscInput.value = 1;
-        setTimeout(() => blokada = false, 1300);
       } catch (err) {
         bip(false);
-        ustawStatus('❌ Błąd: ' + err.message, 'err');
-        blokada = false;
+        const msg = err.name === 'AbortError' ? 'Przekroczono czas zapisu (15 s).' : (err.message || err);
+        ustawStatus('❌ Błąd zapisu: ' + msg + ' — kliknij „Uruchom aparat” lub „Zdjęcie QR”.', 'err');
+      } finally {
+        saving = false;
+        btnStartCam.disabled = false;
       }
     }
 
@@ -244,7 +288,7 @@
         sekcje: ['1','2','3']
       };
       try {
-        const resp = await fetch(`${GAS_URL}?action=lokalizacje`);
+        const resp = await fetchWithTimeout(`${GAS_URL}?action=lokalizacje`);
         const dane = await resp.json();
         wypelnijSelect(regalSelect, dane.regaly || defaults.regaly, localStorage.getItem(KEY_REGAL));
         wypelnijSelect(polkaSelect, dane.polki || defaults.polki, localStorage.getItem(KEY_POLKA));
