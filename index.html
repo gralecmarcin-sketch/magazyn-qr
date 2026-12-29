@@ -253,17 +253,21 @@
       ustawStatus(`Zapisywanie ${tekst} → ${regal}/${polka}${sekcja}...`);
 
       try {
-        const resp = await fetchWithTimeout(GAS_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ regal, polka, sekcja, kod: tekst, ilosc })
+        const qs = new URLSearchParams({
+          action: 'zapisz',
+          regal,
+          polka,
+          sekcja,
+          kod: tekst,
+          ilosc: String(ilosc)
         });
+        const resp = await fetchWithTimeout(`${GAS_URL}?${qs.toString()}`);
         const text = await resp.text();
         let res;
         try {
           res = JSON.parse(text);
         } catch (_) {
-          throw new Error('Apps Script nie zwrócił JSON-a (sprawdź dostęp „Każdy” i wdrożenie /exec).');
+          throw new Error('Apps Script nie zwrócił JSON-a (sprawdź dostęp „Każdy” i /exec).');
         }
         if (!res.ok) throw new Error(res.error || 'Błąd zapisu');
 
