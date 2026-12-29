@@ -277,7 +277,9 @@
         if (resetIlosc.checked) iloscInput.value = 1;
       } catch (err) {
         bip(false);
-        const msg = err.name === 'AbortError' ? 'Przekroczono czas zapisu (15 s).' : (err.message || err);
+        const msg = err.name === 'AbortError'
+          ? 'Przekroczono czas zapisu (15 s).'
+          : `${err.name || 'Error'}: ${err.message || err}`;
         ustawStatus('❌ Błąd zapisu: ' + msg + ' — kliknij „Uruchom aparat” lub „Zdjęcie QR”.', 'err');
       } finally {
         saving = false;
