@@ -20,7 +20,7 @@
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; }
     .header {
       display: grid;
-      grid-template-columns: 32px 1fr 32px;
+      grid-template-columns: 36px 1fr 36px;
       align-items: center;
       font-weight: 800;
       font-size: 22px;
@@ -28,7 +28,7 @@
     }
     .header-title { text-align: center; }
     .header-icon { text-align: right; font-size: 16px; }
-    .section-title { font-size: 11px; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; font-weight: 700; }
+    .section-title { font-size: 11px; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
     .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
     .row { display: flex; gap: 8px; align-items: center; }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
@@ -37,6 +37,7 @@
     button { cursor: pointer; font-weight: 600; }
     button.primary { background: var(--accent); border-color: var(--accent); white-space: nowrap; }
     button.secondary { background: #233554; }
+    button.warn-btn { background: #854d0e; border-color: #eab308; color: #fef9c3; padding: 7px 10px; font-size: 13px; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .qty-box { display: flex; align-items: center; gap: 6px; }
     .qty-box button { width: 42px; padding: 10px 0; }
@@ -47,7 +48,9 @@
     .status.ok { border-color: var(--ok); color: #bbf7d0; }
     .status.warn { border-color: var(--warn); color: #fef08a; }
     .status.err { border-color: var(--err); color: #fecaca; }
-    .history-list { margin: 6px 0 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
+    .history-list, .queue-list { margin: 6px 0 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); display: grid; gap: 4px; }
+    .queue-card { border-color: #a16207; }
+    .badge { background: #eab308; color: #111827; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 800; }
     .toolbar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
     .icon-btn { padding: 8px 12px; font-size: 14px; }
     .icon-btn.active { background: #1d4ed8; border-color: #60a5fa; }
@@ -58,11 +61,11 @@
     <div class="card header">
       <span></span>
       <span class="header-title">RegałScan</span>
-      <span class="header-icon">📶</span>
+      <span class="header-icon" id="netIndicator" title="Status sieci">📶</span>
     </div>
 
     <div class="card">
-      <div class="section-title">USTAWIENIA SKANOWANIA</div>
+      <div class="section-title"><span>USTAWIENIA SKANOWANIA</span></div>
       <div class="grid-3">
         <div><label for="regalSelect">Regał</label><select id="regalSelect"></select></div>
         <div><label for="polkaSelect">Półka</label><select id="polkaSelect"></select></div>
@@ -90,8 +93,16 @@
     <div id="reader"><span style="color:var(--muted); font-size:14px;">Kliknij „Uruchom aparat” lub „Zdjęcie QR”.</span></div>
     <div id="status" class="status">Ładowanie lokalizacji...</div>
 
+    <div class="card queue-card" id="queueCard" style="display:none;">
+      <div class="section-title">
+        <span>KOLEJKA OFFLINE <span class="badge" id="queueBadge">0</span></span>
+        <button type="button" class="warn-btn" id="btnSyncQueue">🔄 Wyślij zaległe</button>
+      </div>
+      <ul id="queueList" class="queue-list"></ul>
+    </div>
+
     <div class="card">
-      <div class="section-title">OSTATNIE SKANY</div>
+      <div class="section-title"><span>OSTATNIE SKANY</span></div>
       <ul id="historyList" class="history-list"><li>Brak skanów w tej sesji.</li></ul>
       <div class="toolbar">
         <button type="button" class="icon-btn" id="btnTorch" title="Latarka">🔦</button>
@@ -103,7 +114,9 @@
   <script>
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbwX7dRUivAXuSZkG_rHN1LWoVClJ2AEE4FCm8YvNpeh5ZNIPtV81hm6KoGxW6QaEKJ-bA/exec';
     const KEY_REGAL = 'mag_regal', KEY_POLKA = 'mag_polka', KEY_SEKCJA = 'mag_sekcja', KEY_SOUND = 'mag_sound';
-    let saving = false, torchOn = false, camRunning = false;
+    const KEY_QUEUE = 'regalscan_offline_queue_v1';
+
+    let saving = false, syncing = false, torchOn = false, camRunning = false;
     let soundOn = localStorage.getItem(KEY_SOUND) !== '0';
     const historia = [];
 
@@ -114,6 +127,11 @@
     const resetIlosc = document.getElementById('resetIlosc');
     const statusEl = document.getElementById('status');
     const historyEl = document.getElementById('historyList');
+    const queueCard = document.getElementById('queueCard');
+    const queueBadge = document.getElementById('queueBadge');
+    const queueList = document.getElementById('queueList');
+    const btnSyncQueue = document.getElementById('btnSyncQueue');
+    const netIndicator = document.getElementById('netIndicator');
     const btnTorch = document.getElementById('btnTorch');
     const btnSound = document.getElementById('btnSound');
     const btnStartCam = document.getElementById('btnStartCam');
@@ -121,6 +139,40 @@
 
     btnSound.classList.toggle('active', soundOn);
     btnSound.textContent = soundOn ? '🔊' : '🔇';
+
+    function odswiezSieciowyWskaznik() {
+      const online = navigator.onLine;
+      netIndicator.textContent = online ? '📶' : '📴';
+      netIndicator.title = online ? 'Online' : 'Offline — skany trafią do kolejki';
+    }
+
+    function wczytajKolejke() {
+      try {
+        const raw = localStorage.getItem(KEY_QUEUE);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function zapiszKolejke(items) {
+      localStorage.setItem(KEY_QUEUE, JSON.stringify(items));
+      renderKolejke(items);
+    }
+
+    function renderKolejke(items = wczytajKolejke()) {
+      queueBadge.textContent = String(items.length);
+      queueCard.style.display = items.length ? 'block' : 'none';
+      btnSyncQueue.disabled = syncing || !items.length || !navigator.onLine;
+      if (!items.length) {
+        queueList.innerHTML = '';
+        return;
+      }
+      queueList.innerHTML = items.slice(0, 5).map(item =>
+        `<li>${item.godzina} • ${item.regal}/${item.polka}${item.sekcja} • ${item.kod} (x${item.ilosc})</li>`
+      ).join('') + (items.length > 5 ? `<li>+ jeszcze ${items.length - 5} w kolejce...</li>` : '');
+    }
 
     function bip(ok = true) {
       if (!soundOn) return;
@@ -248,6 +300,64 @@
       }
     }
 
+    async function wyslijSkanDoGas(payload) {
+      const qs = new URLSearchParams({
+        action: 'zapisz',
+        regal: payload.regal,
+        polka: payload.polka,
+        sekcja: payload.sekcja,
+        kod: payload.kod,
+        ilosc: String(payload.ilosc),
+        czasIso: payload.czasIso || ''
+      });
+      const resp = await fetchWithTimeout(`${GAS_URL}?${qs.toString()}`);
+      const text = await resp.text();
+      let res;
+      try {
+        res = JSON.parse(text);
+      } catch (_) {
+        throw new Error('Apps Script nie zwrócił JSON-a.');
+      }
+      if (!res.ok) throw new Error(res.error || 'Błąd zapisu');
+      return res;
+    }
+
+    async function synchronizujKolejke() {
+      if (syncing || !navigator.onLine) return;
+      let queue = wczytajKolejke();
+      if (!queue.length) return;
+
+      syncing = true;
+      renderKolejke(queue);
+      let wyslane = 0;
+
+      while (queue.length && navigator.onLine) {
+        const current = queue[0];
+        ustawStatus(`Synchronizacja kolejki (${wyslane + 1}/${wyslane + queue.length})...`, 'warn');
+        try {
+          const res = await wyslijSkanDoGas(current);
+          queue.shift();
+          zapiszKolejke(queue);
+          wyslane++;
+          dodajDoHistorii(`${res.godzina} • ${res.regal}/${res.polka}${res.sekcja} • ${res.kod} (x${res.ilosc}) • ${res.duplikat ? 'DUP' : 'SYNC'}`);
+        } catch (_) {
+          break;
+        }
+      }
+
+      syncing = false;
+      renderKolejke(queue);
+
+      if (wyslane > 0 && queue.length === 0) {
+        bip(true);
+        ustawStatus(`✅ Wysłano wszystkie zaległe skany (${wyslane}).`, 'ok');
+      } else if (wyslane > 0) {
+        ustawStatus(`⚠️ Wysłano ${wyslane}, w kolejce zostało ${queue.length}.`, 'warn');
+      }
+    }
+
+    btnSyncQueue.addEventListener('click', synchronizujKolejke);
+
     async function poZeskanowaniu(decodedText) {
       if (saving) return;
       saving = true;
@@ -258,39 +368,41 @@
       const tekst = String(decodedText || '').trim().toUpperCase();
       if (navigator.vibrate) navigator.vibrate(80);
 
-      const regal = regalSelect.value, polka = polkaSelect.value, sekcja = sekcjaSelect.value;
-      const ilosc = Math.max(1, Number(iloscInput.value) || 1);
-      ustawStatus(`Zapisywanie ${tekst} → ${regal}/${polka}${sekcja}...`);
+      const now = new Date();
+      const payload = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        regal: regalSelect.value,
+        polka: polkaSelect.value,
+        sekcja: sekcjaSelect.value,
+        kod: tekst,
+        ilosc: Math.max(1, Number(iloscInput.value) || 1),
+        czasIso: now.toISOString(),
+        godzina: now.toTimeString().slice(0, 5)
+      };
+
+      ustawStatus(`Zapisywanie ${payload.kod} → ${payload.regal}/${payload.polka}${payload.sekcja}...`);
 
       try {
-        const qs = new URLSearchParams({
-          action: 'zapisz',
-          regal,
-          polka,
-          sekcja,
-          kod: tekst,
-          ilosc: String(ilosc)
-        });
-        const resp = await fetchWithTimeout(`${GAS_URL}?${qs.toString()}`);
-        const text = await resp.text();
-        let res;
-        try {
-          res = JSON.parse(text);
-        } catch (_) {
-          throw new Error('Apps Script nie zwrócił JSON-a (sprawdź dostęp „Każdy” i /exec).');
-        }
-        if (!res.ok) throw new Error(res.error || 'Błąd zapisu');
+        if (!navigator.onLine) throw new Error('Brak połączenia z siecią');
+        const res = await wyslijSkanDoGas(payload);
 
         bip(!res.duplikat);
         ustawStatus((res.duplikat ? '⚠️ Duplikat: ' : '✅ ') + res.wiadomosc + ' — kliknij „Uruchom aparat”, aby zeskanować kolejny.', res.duplikat ? 'warn' : 'ok');
         dodajDoHistorii(`${res.godzina} • ${res.regal}/${res.polka}${res.sekcja} • ${res.kod} (x${res.ilosc}) • ${res.duplikat ? 'DUP' : 'OK'}`);
         if (resetIlosc.checked) iloscInput.value = 1;
-      } catch (err) {
+
+        if (wczytajKolejke().length) {
+          await synchronizujKolejke();
+        }
+      } catch (_) {
+        const queue = wczytajKolejke();
+        queue.push(payload);
+        zapiszKolejke(queue);
+
         bip(false);
-        const msg = err.name === 'AbortError'
-          ? 'Przekroczono czas zapisu (15 s).'
-          : `${err.name || 'Error'}: ${err.message || err}`;
-        ustawStatus('❌ Błąd zapisu: ' + msg + ' — kliknij „Uruchom aparat” lub „Zdjęcie QR”.', 'err');
+        ustawStatus(`📴 Brak zasięgu lub błąd sieci — zapisano w kolejce offline (${queue.length} oczekuje).`, 'warn');
+        dodajDoHistorii(`${payload.godzina} • ${payload.regal}/${payload.polka}${payload.sekcja} • ${payload.kod} (x${payload.ilosc}) • QUEUE`);
+        if (resetIlosc.checked) iloscInput.value = 1;
       } finally {
         saving = false;
         btnStartCam.disabled = false;
@@ -318,7 +430,19 @@
       }
     }
 
-    ladujLokalizacje();
+    window.addEventListener('online', () => {
+      odswiezSieciowyWskaznik();
+      synchronizujKolejke();
+    });
+    window.addEventListener('offline', odswiezSieciowyWskaznik);
+
+    odswiezSieciowyWskaznik();
+    renderKolejke();
+    ladujLokalizacje().then(() => {
+      if (navigator.onLine && wczytajKolejke().length) {
+        synchronizujKolejke();
+      }
+    });
   </script>
 </body>
 </html>
