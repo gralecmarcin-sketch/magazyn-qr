@@ -1,6 +1,6 @@
 {
-  "name": "Magazyn QR - Skaner regałów",
-  "short_name": "Magazyn QR",
+  "name": "RegałScan",
+  "short_name": "RegałScan",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0b1220",
